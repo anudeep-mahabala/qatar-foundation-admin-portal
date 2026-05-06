@@ -44,8 +44,9 @@ def create_app(config_class=None) -> Flask:
     )
 
     # ---- Blueprints ----------------------------------------------------
-    from .api import auth_bp
+    from .api import auth_bp, opportunities_bp
     app.register_blueprint(auth_bp)
+    app.register_blueprint(opportunities_bp)
 
     # ---- DB auto-create (dev convenience) ------------------------------
     with app.app_context():

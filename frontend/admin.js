@@ -148,6 +148,7 @@ document.querySelectorAll(".nav-item[data-page]").forEach((item) => {
       document.getElementById("opportunitySection").classList.add("active");
       document.getElementById("pageTitle").textContent =
         "Opportunity Management";
+      loadOpportunities();
     } else if (page === "reports") {
       document.getElementById("reportsSection").classList.add("active");
       document.getElementById("pageTitle").textContent =
@@ -280,24 +281,24 @@ document.getElementById("courseModal").addEventListener("click", function (e) {
 });
 
 // ===== OPPORTUNITY DETAILS MODAL =====
-function openOpportunityDetails(title, details) {
-  document.getElementById("opportunityDetailTitle").textContent = title;
+function openOpportunityDetails(opp) {
+  document.getElementById("opportunityDetailTitle").textContent = opp.name;
   document.getElementById("opportunityDetailDuration").textContent =
-    details.duration;
+    opp.duration;
   document.getElementById("opportunityDetailStartDate").textContent =
-    details.startDate;
+    opp.start_date;
   document.getElementById("opportunityDetailApplicants").textContent =
-    details.applicants;
+    opp.max_applicants != null ? opp.max_applicants : "—";
   document.getElementById("opportunityDetailDescription").textContent =
-    details.description;
+    opp.description;
   document.getElementById("opportunityDetailFuture").textContent =
-    details.futureOpportunities;
+    opp.future_opportunities;
   document.getElementById("opportunityDetailPrereqs").textContent =
-    details.prerequisites;
+    opp.category;
 
   const skillsContainer = document.getElementById("opportunityDetailSkills");
   skillsContainer.innerHTML = "";
-  details.skills.forEach((skill) => {
+  (opp.skills || []).forEach((skill) => {
     const tag = document.createElement("span");
     tag.className = "skill-tag";
     tag.textContent = skill;
@@ -309,11 +310,6 @@ function openOpportunityDetails(title, details) {
 
 function closeOpportunityDetailsModal() {
   document.getElementById("opportunityDetailsModal").classList.remove("active");
-}
-
-function applyToOpportunity() {
-  showToast("Application submitted successfully!");
-  closeOpportunityDetailsModal();
 }
 
 document
@@ -362,30 +358,55 @@ document
   });
 
 // ===== OPPORTUNITY MODAL =====
-function openOpportunityModal() {
+// Track whether we are editing (holds opp id) or creating (null)
+let _editingOpportunityId = null;
+
+function openOpportunityModal(opp) {
+  _editingOpportunityId = opp ? opp.id : null;
+
+  // Update modal title and button text
+  document.querySelector("#opportunityModal .modal-header h3").textContent = opp
+    ? "Edit Opportunity"
+    : "Add New Opportunity";
+  document.querySelector("#opportunityForm button[type='submit']").textContent =
+    opp ? "Save Changes" : "Create Opportunity";
+
+  // Pre-fill form fields if editing
+  document.getElementById("oppName").value = opp ? opp.name : "";
+  document.getElementById("oppDuration").value = opp ? opp.duration : "";
+  document.getElementById("oppStartDate").value = opp ? opp.start_date : "";
+  document.getElementById("oppDescription").value = opp ? opp.description : "";
+  document.getElementById("oppSkills").value = opp
+    ? (opp.skills || []).join(", ")
+    : "";
+  document.getElementById("oppCategory").value = opp ? opp.category : "";
+  document.getElementById("oppFuture").value = opp
+    ? opp.future_opportunities
+    : "";
+  document.getElementById("oppMaxApplicants").value =
+    opp && opp.max_applicants != null ? opp.max_applicants : "";
+
   document.getElementById("opportunityModal").classList.add("active");
 }
 
 function closeOpportunityModal() {
   document.getElementById("opportunityModal").classList.remove("active");
+  _editingOpportunityId = null;
 }
 
 // Close modal when clicking outside
 document
   .getElementById("opportunityModal")
   .addEventListener("click", function (e) {
-    if (e.target === this) {
-      closeOpportunityModal();
-    }
+    if (e.target === this) closeOpportunityModal();
   });
 
-// Handle opportunity form submission
+// ── Handle opportunity form submission (create OR edit) ──
 document
   .getElementById("opportunityForm")
-  .addEventListener("submit", function (e) {
+  .addEventListener("submit", async function (e) {
     e.preventDefault();
 
-    // collect values
     const name = document.getElementById("oppName").value.trim();
     const duration = document.getElementById("oppDuration").value.trim();
     const startDate = document.getElementById("oppStartDate").value;
@@ -399,7 +420,6 @@ document
       .getElementById("oppMaxApplicants")
       .value.trim();
 
-    // basic validation
     if (
       !name ||
       !duration ||
@@ -413,67 +433,66 @@ document
       return;
     }
 
-    // parse skills
     const skills = skillsRaw
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean);
+    const payload = {
+      name,
+      duration,
+      start_date: startDate,
+      description,
+      skills,
+      category,
+      future_opportunities: futureOpportunities,
+      max_applicants: maxApplicants ? parseInt(maxApplicants, 10) : null,
+    };
 
-    // create opportunity card element
-    const card = document.createElement("div");
-    card.className = "opportunity-card";
+    const token =
+      localStorage.getItem("access_token") ||
+      sessionStorage.getItem("access_token");
+    const isEditing = _editingOpportunityId !== null;
+    const url = isEditing
+      ? `/api/opportunities/${_editingOpportunityId}`
+      : "/api/opportunities";
+    const method = isEditing ? "PUT" : "POST";
 
-    // header and meta
-    const headerHtml = `
-                <div class="opportunity-card-header">
-                    <h5>${escapeHtml(name)}</h5>
-                    <div class="opportunity-meta">
-                        <span><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>${escapeHtml(duration)}</span>
-                        <span><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>${escapeHtml(startDate)}</span>
-                    </div>
-                </div>
-                <p class="opportunity-description">${escapeHtml(description)}</p>
-            `;
+    const btn = this.querySelector('button[type="submit"]');
+    btn.disabled = true;
+    btn.textContent = isEditing ? "Saving..." : "Creating...";
 
-    // skills tags
-    const skillsHtml = `<div class="opportunity-skills"><div class="opportunity-skills-label">Skills You'll Gain</div><div class="skills-tags">
-                ${skills.map((s) => `<span class="skill-tag">${escapeHtml(s)}</span>`).join("")}
-            </div></div>`;
-
-    // footer
-    const applicantsCount = maxApplicants
-      ? `${parseInt(maxApplicants, 10)} applicants`
-      : "0 applicants";
-    const footerHtml = `
-                <div class="opportunity-footer">
-                    <span class="applicants-count">${escapeHtml(applicantsCount)}</span>
-                    <button class="view-course-btn" style="width: auto; padding: 8px 16px;">View Details</button>
-                </div>
-            `;
-
-    card.innerHTML = headerHtml + skillsHtml + footerHtml;
-
-    // wire up the View Details button to open details modal
-    const viewBtn = card.querySelector(".view-course-btn");
-    viewBtn.addEventListener("click", function () {
-      openOpportunityDetails(name, {
-        duration: duration,
-        startDate: startDate,
-        description: description,
-        skills: skills,
-        applicants: maxApplicants ? parseInt(maxApplicants, 10) : 0,
-        futureOpportunities: futureOpportunities,
-        prerequisites: "",
+    try {
+      const res = await fetch(url, {
+        method,
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(payload),
       });
-    });
+      const json = await res.json();
 
-    // append to grid
-    const grid = document.querySelector(".opportunities-grid");
-    if (grid) grid.appendChild(card);
-
-    showToast("Opportunity created successfully!");
-    closeOpportunityModal();
-    this.reset();
+      if (res.ok && json.success) {
+        const opp = json.data.opportunity;
+        if (isEditing) {
+          updateOpportunityCard(opp);
+          showToast("Opportunity updated successfully!");
+        } else {
+          appendOpportunityCard(opp);
+          showToast("Opportunity created successfully!");
+        }
+        closeOpportunityModal();
+        this.reset();
+        checkEmptyState();
+      } else {
+        showToast(json.message || "Something went wrong. Please try again.");
+      }
+    } catch (err) {
+      showToast("Network error. Please try again.");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = isEditing ? "Save Changes" : "Create Opportunity";
+    }
   });
 
 // small helper to avoid HTML injection when inserting text
@@ -484,6 +503,158 @@ function escapeHtml(str) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
+}
+
+// ===== OPPORTUNITY CARD BUILDER =====
+function buildOpportunityCard(opp) {
+  const card = document.createElement("div");
+  card.className = "opportunity-card";
+  card.setAttribute("data-id", opp.id);
+
+  const applicantsText =
+    opp.max_applicants != null
+      ? `${opp.max_applicants} applicants`
+      : "Open applicants";
+
+  const skillsHtml = (opp.skills || [])
+    .map((s) => `<span class="skill-tag">${escapeHtml(s)}</span>`)
+    .join("");
+
+  card.innerHTML = `
+    <div class="opportunity-card-header">
+      <h5>${escapeHtml(opp.name)}</h5>
+      <div class="opportunity-meta">
+        <span>
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+          ${escapeHtml(opp.duration)}
+        </span>
+        <span>
+          <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+          ${escapeHtml(opp.start_date)}
+        </span>
+        <span class="opp-category-badge">${escapeHtml(opp.category)}</span>
+      </div>
+    </div>
+    <p class="opportunity-description">${escapeHtml(opp.description)}</p>
+    <div class="opportunity-skills">
+      <div class="opportunity-skills-label">Skills You'll Gain</div>
+      <div class="skills-tags">${skillsHtml}</div>
+    </div>
+    <div class="opportunity-footer">
+      <span class="applicants-count">${escapeHtml(applicantsText)}</span>
+      <div style="display:flex;gap:8px;">
+        <button class="view-course-btn opp-view-btn" style="width:auto;padding:8px 14px;">View</button>
+        <button class="view-course-btn opp-edit-btn" style="width:auto;padding:8px 14px;background:var(--qf-mint);color:#fff;">Edit</button>
+        <button class="view-course-btn opp-delete-btn" style="width:auto;padding:8px 14px;background:#e74c3c;color:#fff;">Delete</button>
+      </div>
+    </div>
+  `;
+
+  card
+    .querySelector(".opp-view-btn")
+    .addEventListener("click", () => openOpportunityDetails(opp));
+  card
+    .querySelector(".opp-edit-btn")
+    .addEventListener("click", () => openOpportunityModal(opp));
+  card
+    .querySelector(".opp-delete-btn")
+    .addEventListener("click", () => confirmDeleteOpportunity(opp.id, card));
+
+  return card;
+}
+
+function appendOpportunityCard(opp) {
+  const grid = document.querySelector(".opportunities-grid");
+  if (grid) grid.appendChild(buildOpportunityCard(opp));
+}
+
+function updateOpportunityCard(opp) {
+  const existing = document.querySelector(
+    `.opportunity-card[data-id="${opp.id}"]`,
+  );
+  if (existing) {
+    existing.replaceWith(buildOpportunityCard(opp));
+  }
+}
+
+function checkEmptyState() {
+  const grid = document.querySelector(".opportunities-grid");
+  if (!grid) return;
+  const cards = grid.querySelectorAll(".opportunity-card");
+  let emptyMsg = grid.querySelector(".opp-empty-state");
+  if (cards.length === 0) {
+    if (!emptyMsg) {
+      emptyMsg = document.createElement("p");
+      emptyMsg.className = "opp-empty-state";
+      emptyMsg.style.cssText =
+        "grid-column:1/-1;text-align:center;color:var(--qf-text-light);padding:40px 0;font-size:15px;";
+      emptyMsg.textContent =
+        "No opportunities yet. Click \'Add New Opportunity\' to create one.";
+      grid.appendChild(emptyMsg);
+    }
+  } else {
+    if (emptyMsg) emptyMsg.remove();
+  }
+}
+
+// ===== DELETE OPPORTUNITY =====
+async function confirmDeleteOpportunity(oppId, cardEl) {
+  if (
+    !confirm(
+      "Are you sure you want to delete this opportunity? This cannot be undone.",
+    )
+  )
+    return;
+
+  const token =
+    localStorage.getItem("access_token") ||
+    sessionStorage.getItem("access_token");
+
+  try {
+    const res = await fetch(`/api/opportunities/${oppId}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const json = await res.json();
+    if (res.ok && json.success) {
+      cardEl.remove();
+      showToast("Opportunity deleted.");
+      checkEmptyState();
+    } else {
+      showToast(json.message || "Could not delete opportunity.");
+    }
+  } catch (err) {
+    showToast("Network error. Please try again.");
+  }
+}
+
+// ===== LOAD OPPORTUNITIES FROM API =====
+async function loadOpportunities() {
+  const grid = document.querySelector(".opportunities-grid");
+  if (!grid) return;
+
+  // Clear all existing hardcoded cards
+  grid.innerHTML = "";
+
+  const token =
+    localStorage.getItem("access_token") ||
+    sessionStorage.getItem("access_token");
+  if (!token) return;
+
+  try {
+    const res = await fetch("/api/opportunities", {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const json = await res.json();
+    if (res.ok && json.success) {
+      (json.data.opportunities || []).forEach((opp) =>
+        appendOpportunityCard(opp),
+      );
+    }
+  } catch (err) {
+    console.error("Failed to load opportunities:", err);
+  }
+  checkEmptyState();
 }
 
 // ===== QUICK ADD STUDENT MODAL =====
@@ -785,10 +956,9 @@ document
 
         showToast("Login successful! Redirecting…");
         generateCaptcha("login");
-        setTimeout(
-          () => showDashboard(json.data.admin.email, json.data.admin.full_name),
-          1200,
-        );
+        setTimeout(() => {
+          showDashboard(json.data.admin.email, json.data.admin.full_name);
+        }, 1200);
       } else {
         // Generic error — never reveal which field is wrong
         const msg = json.message || "Invalid email or password.";
